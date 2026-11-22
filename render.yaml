@@ -1,4 +1,5 @@
-# Solo API gratuita. El worker continúa ejecutándose en el ordenador del propietario.
+# Solo API gratuita. El worker NDVI corre en GitHub Actions (.github/workflows/ndvi-worker.yml);
+# ver WORKER.md. GH_DISPATCH_TOKEN/GH_REPO son opcionales: lanzan el worker al pedir un NDVI.
 services:
   - type: web
     name: agrovisor-api
@@ -26,3 +27,7 @@ services:
         sync: false
       - key: NDVI_VALID_THRESHOLD
         value: '0.7'
+      - key: GH_DISPATCH_TOKEN
+        sync: false
+      - key: GH_REPO
+        value: webmatehq/agroVisorBack

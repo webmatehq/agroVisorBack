@@ -1,0 +1,44 @@
+name: NDVI worker
+
+# Drains the processing_jobs queue in Supabase: schedules the daily NDVI refreshes,
+# processes every queued job and exits. Runs on a schedule and on demand
+# (the API dispatches it when someone requests an NDVI refresh, if GH_DISPATCH_TOKEN is set).
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+# One worker at a time; a run that arrives while another is draining waits instead of duplicating work.
+concurrency:
+  group: ndvi-worker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  drain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build
+
+      - name: Drain NDVI queue
+        run: node dist/worker.js
+        env:
+          WORKER_DRAIN: '1'
+          WORKER_MAX_MINUTES: '25'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          CDSE_CLIENT_ID: ${{ secrets.CDSE_CLIENT_ID }}
+          CDSE_CLIENT_SECRET: ${{ secrets.CDSE_CLIENT_SECRET }}
+          NDVI_VALID_THRESHOLD: '0.7'

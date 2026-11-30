@@ -1,6 +1,6 @@
 import {adminClient,checked,resource} from './db.js';
 import {satelliteConfigured} from './config.js';
-import {satelliteStatistics,satelliteImage,NDVI_IMAGE_SCRIPT,ProviderError} from './providers.js';
+import {satelliteStatistics,satelliteImage,ndviValues,ProviderError} from './providers.js';
 
 if(!satelliteConfigured())throw new Error('Worker requiere Supabase service role y credenciales CDSE');
 
@@ -26,15 +26,16 @@ async function processJob(job:any){
       let raster_path:string|null=null,ndvi_raster_path:string|null=null,bounds:number[]|null=null;
       if(row.valid_fraction>0){
         console.log(JSON.stringify({job_id:job.id,date:row.from_date,status:'downloading'}));
-        const [rgb,ndvi]=await Promise.all([
+        // RGB photo stays rendered by Copernicus; NDVI comes as raw values the app paints itself.
+        const [rgb,values]=await Promise.all([
           satelliteImage(parcel.geometry_geojson,row.from_date,row.to_date),
-          satelliteImage(parcel.geometry_geojson,row.from_date,row.to_date,NDVI_IMAGE_SCRIPT),
+          ndviValues(parcel.geometry_geojson,row.from_date,row.to_date),
         ]);
         raster_path=`${job.organization_id}/${parcel.id}/${job.geometry_version}/${row.from_date}-${job.lease_token}.webp`;
-        ndvi_raster_path=raster_path.replace('.webp','-ndvi.webp');
+        ndvi_raster_path=raster_path.replace('.webp','-ndvi-values.png');
         bounds=rgb.bounds;
         checked(await db.storage.from('ndvi-rasters').upload(raster_path,rgb.bytes,{contentType:'image/webp',upsert:true}));
-        checked(await db.storage.from('ndvi-rasters').upload(ndvi_raster_path,ndvi.bytes,{contentType:'image/webp',upsert:true}));
+        checked(await db.storage.from('ndvi-rasters').upload(ndvi_raster_path,values.bytes,{contentType:'image/png',upsert:true}));
         console.log(JSON.stringify({job_id:job.id,date:row.from_date,status:'uploaded'}));
       }
       const committed=checked(await db.rpc('commit_satellite_observation',{p_job_id:job.id,p_lease_token:job.lease_token,p_observation:{...row,raster_path,bounds,processing_version:'rgb-ndvi-v2'}}));

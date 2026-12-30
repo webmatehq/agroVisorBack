@@ -5,11 +5,13 @@ import {config} from './config.js';
  * for the next scheduled run. Optional: does nothing unless GH_DISPATCH_TOKEN is set (GH_REPO defaults to webmatehq/agroVisorBack).
  * Fire-and-forget; a failed dispatch is logged and the scheduled run still drains the queue.
  */
-let lastDispatch=0;
+let lastDispatch=0;let pending=false;
 export function dispatchWorker(log:{warn:(o:object,msg:string)=>void,info?:(o:object,msg:string)=>void}){
   if(!config.ghToken){log.warn({},'GH_DISPATCH_TOKEN no está configurado: el trabajo espera al siguiente run programado');return;}
-  // The workflow runs one at a time; one dispatch per minute is plenty.
-  if(Date.now()-lastDispatch<60_000)return;
+  // The workflow runs one at a time; one dispatch per minute is plenty. A request inside that minute is
+  // sent when it ends, in case the current run already found the queue empty.
+  const wait=lastDispatch+60_000-Date.now();
+  if(wait>0){if(!pending){pending=true;setTimeout(()=>{pending=false;dispatchWorker(log);},wait).unref();}return;}
   lastDispatch=Date.now();
   fetch(`https://api.github.com/repos/${config.ghRepo}/actions/workflows/${config.ghWorkflow}/dispatches`,{
     method:'POST',

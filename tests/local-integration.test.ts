@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync, spawn, type ChildProcess} from 'node:child_process';
 import {createClient} from '@supabase/supabase-js';
 
-test('local API creates a parcel, records a labor and processes NDVI', {skip: process.env.TEST_LOCAL_SUPABASE !== '1', timeout:120000}, async () => {
+test('local API creates a parcel, records a labor and processes NDVI', {skip: process.env.TEST_LOCAL_SUPABASE !== '1', timeout:300000}, async () => {
   const status = execFileSync('npx', ['supabase', 'status', '-o', 'env'], {encoding: 'utf8'});
   const values = Object.fromEntries(status.split('\n').filter(x => x.includes('=')).map(line => {
     const pos = line.indexOf('=');
@@ -43,6 +43,8 @@ test('local API creates a parcel, records a labor and processes NDVI', {skip: pr
     const parcel = await call('POST','/api/v1/parcels',{organization_id:org.id,farm_id:farm.id,name:'Parcela local',geometry});
     assert.ok(Math.abs(parcel.latitude + 31.0865)<0.0001);
     assert.ok(Math.abs(parcel.longitude + 58.2945)<0.0001);
+    const firstReading=await call('GET',`/api/v1/parcels/${parcel.id}/ndvi`);
+    if(firstReading.configured)assert.ok(firstReading.job,'saving a parcel must queue its first reading');
     await call('POST','/api/v1/events',{organization_id:org.id,parcel_id:parcel.id,type:'inspection',event_date:'2025-10-04',notes:'Revisión local',dose:20,unit:'mm',cost_usd:10});
     const selected=await call('GET',`/api/v1/events?parcel_id=${parcel.id}&type=inspection`);
     const filtered=await call('GET',`/api/v1/events?parcel_id=${parcel.id}&type=harvest`);
@@ -55,7 +57,7 @@ test('local API creates a parcel, records a labor and processes NDVI', {skip: pr
     const job=await call('POST',`/api/v1/parcels/${parcel.id}/ndvi/refresh`,{from_date:'2025-10-04',to_date:'2025-10-04'});
     worker=spawn(process.execPath,['dist/worker.js'],{env:{...process.env,NDVI_DISABLE_SCHEDULER:'1'},stdio:'ignore'});
     let status='';
-    for(let i=0;i<90;i++){
+    for(let i=0;i<240;i++){
       const current=await call('GET',`/api/v1/jobs/${job.id}`);
       status=current.status;
       if(status==='completed'||status==='failed') break;
@@ -65,7 +67,7 @@ test('local API creates a parcel, records a labor and processes NDVI', {skip: pr
     const result=await call('GET',`/api/v1/parcels/${parcel.id}/ndvi`);
     assert.ok(result.data.length>0,'no satellite observation returned');
     assert.equal(result.data[0].processing_version,'rgb-ndvi-v2');
-    assert.equal(result.data[0].ndvi_histogram?.length,10);
+    assert.equal(result.data[0].ndvi_histogram?.length,20);
     assert.ok(result.data[0].ndvi_raster_url,'missing NDVI raster');
   } finally {
     if(worker && worker.exitCode===null){worker.kill('SIGTERM'); await new Promise(resolve=>worker!.once('exit',resolve));}

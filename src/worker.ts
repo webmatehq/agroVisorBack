@@ -1,12 +1,14 @@
 import {adminClient,checked,resource} from './db.js';
 import {satelliteConfigured} from './config.js';
+import {searchFurtherBack} from './backfill.js';
+import {retryWait} from './queue.js';
 import {satelliteStatistics,satelliteImage,ndviValues,ProviderError} from './providers.js';
 
 if(!satelliteConfigured())throw new Error('Worker requiere Supabase service role y credenciales CDSE');
 
 // Modes:
 // - default (local / always-on server): loop forever, polling the queue every 5 s.
-// - WORKER_DRAIN=1 (GitHub Actions / cron): schedule the daily refreshes, process every queued job, then exit.
+// - WORKER_DRAIN=1 (GitHub Actions / cron): schedule the daily refreshes, process every queued job (waiting for retries due within minutes), then exit.
 //   WORKER_MAX_MINUTES (default 25) stops claiming new jobs before the runner's time limit.
 const drain=process.env.WORKER_DRAIN==='1';
 const deadline=Date.now()+Number(process.env.WORKER_MAX_MINUTES||25)*60_000;
@@ -45,6 +47,9 @@ async function processJob(job:any){
         throw new ProviderError('Trabajo caducado o geometría obsoleta',false);
       }
     }
+    // Queued before this job is marked as completed, so the app can follow the search from one job to the next.
+    try{const further=await searchFurtherBack(db,job);if(further)console.log(JSON.stringify({job_id:job.id,status:'searching-further-back',...further}));}
+    catch{console.error(JSON.stringify({job_id:job.id,error:'No se pudo continuar la búsqueda hacia atrás'}));}
     checked(await db.rpc('complete_processing_job',{p_id:job.id,p_lease_token:job.lease_token,p_error:null,p_retry:false}));
     console.log(JSON.stringify({job_id:job.id,status:'completed'}));
   }catch(error){
@@ -67,7 +72,12 @@ while(running){
     const job=checked(await db.rpc('claim_processing_job'));
     queueFailures=0;
     if(!job?.id){
-      if(drain){console.log(JSON.stringify({status:'queue-empty',processed}));break;}
+      if(drain){
+        const wait=await retryWait(db,deadline);
+        if(wait===null){console.log(JSON.stringify({status:'queue-empty',processed}));break;}
+        console.log(JSON.stringify({status:'waiting-retry',seconds:Math.round(wait/1000)}));
+        await sleep(wait);continue;
+      }
       await sleep(5000);continue;
     }
     await processJob(job);processed++;
